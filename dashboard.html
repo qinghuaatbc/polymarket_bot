@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Polymarket Arb Bot</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface2: #21262d;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #7d8590;
+    --green: #3fb950;
+    --red: #f85149;
+    --yellow: #d29922;
+    --blue: #58a6ff;
+    --purple: #bc8cff;
+    --cyan: #39d5d5;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'SF Mono', 'Fira Code', monospace; font-size: 13px; }
+
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  header h1 { font-size: 16px; font-weight: 600; color: var(--cyan); letter-spacing: 0.5px; }
+  header h1 span { color: var(--muted); font-weight: 400; font-size: 12px; margin-left: 10px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; margin-right: 6px; animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+  #last-scan { color: var(--muted); font-size: 11px; }
+
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; padding: 16px 24px; }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .card.wide { grid-column: span 2; }
+  .card.full { grid-column: span 4; }
+  .card h2 { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+
+  .stat { font-size: 26px; font-weight: 700; }
+  .stat.green { color: var(--green); }
+  .stat.red   { color: var(--red); }
+  .stat.blue  { color: var(--blue); }
+  .stat sub   { font-size: 12px; font-weight: 400; color: var(--muted); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-weight: 400; }
+  td { padding: 8px 10px; border-bottom: 1px solid #1c2128; vertical-align: top; line-height: 1.5; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: var(--surface2); }
+
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 12px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .badge-intra    { background: #1f4e2a; color: var(--green); }
+  .badge-comp     { background: #2d2a1f; color: var(--yellow); }
+  .badge-stale    { background: #1a2440; color: var(--blue); }
+  .badge-exec     { background: #1f4e2a; color: var(--green); }
+  .badge-skip     { background: #2a1f1f; color: var(--muted); }
+  .badge-open     { background: #1a2440; color: var(--blue); }
+  .badge-closed   { background: #21262d; color: var(--muted); }
+
+  .pos  { color: var(--green); }
+  .neg  { color: var(--red); }
+  .neu  { color: var(--muted); }
+
+  .progress-bar { height: 4px; background: var(--surface2); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+  .progress-fill { height: 100%; border-radius: 2px; transition: width 0.5s; }
+
+  #no-opps { color: var(--muted); font-size: 12px; padding: 20px 10px; }
+  .refresh-btn {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 5px 12px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 12px;
+  }
+  .refresh-btn:hover { background: var(--surface); border-color: var(--blue); color: var(--blue); }
+
+  .tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+  .tab {
+    padding: 5px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--muted);
+    background: none;
+    border: 1px solid transparent;
+    font-family: inherit;
+  }
+  .tab.active { background: var(--surface2); border-color: var(--border); color: var(--text); }
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+
+  .countdown { font-size: 11px; color: var(--muted); }
+  .flash { animation: flash 0.6s ease; }
+  @keyframes flash { 0%{background:rgba(88,166,255,0.15)} 100%{background:transparent} }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>
+    <span class="status-dot" id="dot"></span>
+    Polymarket Arb Bot
+    <span>Paper Trading</span>
+  </h1>
+  <div style="display:flex;align-items:center;gap:16px">
+    <span class="countdown" id="countdown"></span>
+    <span id="last-scan">Loading…</span>
+    <button class="refresh-btn" onclick="refresh()">↻ Refresh</button>
+  </div>
+</header>
+
+<!-- KPI cards -->
+<div class="grid">
+  <div class="card">
+    <h2>Balance</h2>
+    <div class="stat blue" id="balance">—</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">USDC (paper)</div>
+  </div>
+  <div class="card">
+    <h2>Total P&amp;L</h2>
+    <div class="stat" id="total-pnl">—</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">realised + unrealised</div>
+  </div>
+  <div class="card">
+    <h2>Realised P&amp;L</h2>
+    <div class="stat" id="realised-pnl">—</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">from closed trades</div>
+  </div>
+  <div class="card">
+    <h2>Unrealised P&amp;L</h2>
+    <div class="stat" id="unrealised-pnl">—</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">open positions</div>
+  </div>
+  <div class="card">
+    <h2>Open Positions</h2>
+    <div class="stat blue" id="open-pos">—</div>
+  </div>
+  <div class="card">
+    <h2>Closed Positions</h2>
+    <div class="stat" id="closed-pos">—</div>
+  </div>
+  <div class="card">
+    <h2>Total Trades</h2>
+    <div class="stat" id="total-trades">—</div>
+  </div>
+  <div class="card">
+    <h2>Arb Opportunities</h2>
+    <div class="stat" id="opp-count">—</div>
+    <div style="color:var(--muted);font-size:11px;margin-top:4px">this scan</div>
+  </div>
+</div>
+
+<!-- Main content -->
+<div style="padding:0 24px 24px">
+
+  <!-- Opportunities + Watchlist tabs -->
+  <div class="card full" style="margin-bottom:12px">
+    <div class="tabs">
+      <button class="tab active" onclick="showTab('opps', this)">Opportunities</button>
+      <button class="tab" onclick="showTab('watch', this)">Watchlist</button>
+    </div>
+
+    <div class="tab-content active" id="tab-opps">
+      <div id="opps-body"><div id="no-opps">Scanning… no opportunities yet.</div></div>
+    </div>
+
+    <div class="tab-content" id="tab-watch">
+      <table>
+        <thead>
+          <tr>
+            <th>Market</th>
+            <th>YES ask</th>
+            <th>NO ask</th>
+            <th>Sum</th>
+            <th>Gap to arb</th>
+            <th>Volume</th>
+            <th>Liquidity</th>
+          </tr>
+        </thead>
+        <tbody id="watch-body"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Positions + Trades tabs -->
+  <div class="card full">
+    <div class="tabs">
+      <button class="tab active" onclick="showTab('pos', this)">Open Positions</button>
+      <button class="tab" onclick="showTab('hist', this)">Closed Positions</button>
+      <button class="tab" onclick="showTab('trades', this)">Trade History</button>
+    </div>
+
+    <div class="tab-content active" id="tab-pos">
+      <table>
+        <thead>
+          <tr><th>Market</th><th>Side</th><th>YES sh.</th><th>NO sh.</th><th>Cost</th><th>Curr. Value</th><th>Unreal. P&amp;L</th></tr>
+        </thead>
+        <tbody id="pos-body"><tr><td colspan="7" class="neu">No open positions.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="tab-content" id="tab-hist">
+      <table>
+        <thead>
+          <tr><th>Market</th><th>Side</th><th>Cost</th><th>Realised P&amp;L</th></tr>
+        </thead>
+        <tbody id="hist-body"><tr><td colspan="4" class="neu">No closed positions.</td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="tab-content" id="tab-trades">
+      <table>
+        <thead>
+          <tr><th>#</th><th>Time</th><th>Market</th><th>Action</th><th>Shares</th><th>Price</th><th>USDC</th><th>Fee</th><th>Note</th></tr>
+        </thead>
+        <tbody id="trades-body"><tr><td colspan="9" class="neu">No trades yet.</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script>
+let nextRefresh = 30;
+let countdownTimer;
+
+function fmt$(v) {
+  if (v === null || v === undefined) return '<span class="neu">—</span>';
+  const n = parseFloat(v);
+  const cls = n > 0 ? 'pos' : n < 0 ? 'neg' : 'neu';
+  const sign = n > 0 ? '+' : '';
+  return `<span class="${cls}">${sign}$${Math.abs(n).toFixed(4)}</span>`;
+}
+function fmtPct(v) {
+  if (v === null || v === undefined) return '<span class="neu">—</span>';
+  const n = parseFloat(v);
+  const cls = n > 0 ? 'pos' : n < 0 ? 'neg' : 'neu';
+  const sign = n > 0 ? '+' : '';
+  return `<span class="${cls}">${sign}${n.toFixed(3)}%</span>`;
+}
+function fmtTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts * 1000);
+  return d.toLocaleTimeString();
+}
+function badge(type) {
+  const map = {
+    INTRA: 'badge-intra', COMPLEMENTARY: 'badge-comp', STALE: 'badge-stale',
+    EXECUTE: 'badge-exec', SKIP: 'badge-skip',
+    BOTH: 'badge-open', YES: 'badge-open', NO: 'badge-open',
+  };
+  return `<span class="badge ${map[type] || ''}">${type}</span>`;
+}
+function fmtNum(v, dec=2) {
+  if (v === null || v === undefined) return '—';
+  return parseFloat(v).toFixed(dec);
+}
+function fmtK(v) {
+  if (!v) return '—';
+  return v >= 1000 ? '$' + (v/1000).toFixed(1) + 'k' : '$' + v.toFixed(0);
+}
+
+async function loadAccount() {
+  const r = await fetch('/api/account');
+  const d = await r.json();
+
+  const total = (parseFloat(d.total_pnl) + parseFloat(d.unrealised_pnl || 0));
+  const totalCls = total >= 0 ? 'green' : 'red';
+
+  document.getElementById('balance').textContent = '$' + parseFloat(d.balance).toFixed(2);
+  document.getElementById('total-pnl').innerHTML = `<span class="${total>=0?'pos':'neg'}">${total>=0?'+':''}\$${Math.abs(total).toFixed(4)}</span>`;
+  document.getElementById('realised-pnl').innerHTML = fmt$(d.realised_pnl);
+  document.getElementById('unrealised-pnl').innerHTML = fmt$(d.unrealised_pnl);
+  document.getElementById('open-pos').textContent = d.open_positions;
+  document.getElementById('closed-pos').textContent = d.closed_positions;
+  document.getElementById('total-trades').textContent = d.total_trades;
+}
+
+async function loadOpportunities() {
+  const r = await fetch('/api/opportunities');
+  const d = await r.json();
+  document.getElementById('opp-count').textContent = d.opportunities.length;
+
+  const el = document.getElementById('opps-body');
+  if (!d.opportunities.length) {
+    el.innerHTML = '<div id="no-opps" style="color:var(--muted);padding:20px 10px">No arbitrage opportunities found this scan. Markets are efficient — watching for dislocations…</div>';
+    return;
+  }
+
+  let html = `<table><thead><tr>
+    <th>Strategy</th><th>Market</th><th>YES ask</th><th>NO ask</th>
+    <th>Edge</th><th>AI Conf.</th><th>Notes</th>
+  </tr></thead><tbody>`;
+
+  for (const o of d.opportunities) {
+    const edgeCls = o.edge_pct > 0 ? 'pos' : 'neg';
+    const confBar = `<div class="progress-bar"><div class="progress-fill" style="width:${(o.confidence*100).toFixed(0)}%;background:${o.confidence>0.6?'var(--green)':'var(--yellow)'}"></div></div>`;
+    html += `<tr>
+      <td>${badge(o.strategy)}</td>
+      <td style="max-width:280px">${o.question}</td>
+      <td>${fmtNum(o.yes_ask, 4)}</td>
+      <td>${fmtNum(o.no_ask, 4)}</td>
+      <td><span class="${edgeCls}">${o.edge_pct > 0 ? '+' : ''}${o.edge_pct.toFixed(3)}%</span></td>
+      <td>${fmtNum(o.confidence, 2)}${confBar}</td>
+      <td style="color:var(--muted);font-size:11px">${o.notes}</td>
+    </tr>`;
+  }
+  html += '</tbody></table>';
+  el.innerHTML = html;
+}
+
+async function loadWatchlist() {
+  const r = await fetch('/api/watchlist');
+  const d = await r.json();
+  const tb = document.getElementById('watch-body');
+
+  if (!d.watchlist.length) {
+    tb.innerHTML = '<tr><td colspan="7" class="neu">No data yet.</td></tr>';
+    return;
+  }
+
+  tb.innerHTML = d.watchlist.map(m => {
+    const gapCls = m.gap_pct >= 0 ? 'pos' : 'neg';
+    const gapBar = `<div class="progress-bar"><div class="progress-fill" style="width:${Math.min(100, Math.max(0,(1-m.implied_sum/1.05)*100)).toFixed(0)}%;background:${m.gap_pct>0?'var(--green)':'var(--red)'}"></div></div>`;
+    return `<tr>
+      <td style="max-width:280px">${m.question}</td>
+      <td>${fmtNum(m.yes_ask, 4)}</td>
+      <td>${fmtNum(m.no_ask, 4)}</td>
+      <td>${fmtNum(m.implied_sum, 4)}</td>
+      <td><span class="${gapCls}">${m.gap_pct > 0 ? '+' : ''}${m.gap_pct.toFixed(3)}%</span>${gapBar}</td>
+      <td>${fmtK(m.volume)}</td>
+      <td>${fmtK(m.liquidity)}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadPositions() {
+  const r = await fetch('/api/positions');
+  const d = await r.json();
+
+  // Open
+  const openTb = document.getElementById('pos-body');
+  if (!d.open.length) {
+    openTb.innerHTML = '<tr><td colspan="7" style="color:var(--muted)">No open positions.</td></tr>';
+  } else {
+    openTb.innerHTML = d.open.map(p => `<tr>
+      <td style="max-width:260px">${p.question}</td>
+      <td>${badge(p.side)}</td>
+      <td>${fmtNum(p.yes_shares, 1)}</td>
+      <td>${fmtNum(p.no_shares, 1)}</td>
+      <td>$${fmtNum(p.cost_basis, 2)}</td>
+      <td>${p.current_value !== null ? '$'+fmtNum(p.current_value,2) : '—'}</td>
+      <td>${fmt$(p.unrealised_pnl)}</td>
+    </tr>`).join('');
+  }
+
+  // Closed
+  const histTb = document.getElementById('hist-body');
+  if (!d.closed.length) {
+    histTb.innerHTML = '<tr><td colspan="4" style="color:var(--muted)">No closed positions.</td></tr>';
+  } else {
+    histTb.innerHTML = d.closed.map(p => `<tr>
+      <td style="max-width:280px">${p.question}</td>
+      <td>${badge(p.side)}</td>
+      <td>$${fmtNum(p.cost_basis, 2)}</td>
+      <td>${fmt$(p.realised_pnl)}</td>
+    </tr>`).join('');
+  }
+}
+
+async function loadTrades() {
+  const r = await fetch('/api/trades');
+  const d = await r.json();
+  const tb = document.getElementById('trades-body');
+
+  if (!d.trades.length) {
+    tb.innerHTML = '<tr><td colspan="9" style="color:var(--muted)">No trades yet.</td></tr>';
+    return;
+  }
+
+  tb.innerHTML = d.trades.map(t => {
+    const spent = parseFloat(t.usdc_spent);
+    const spentFmt = t.action === 'CLOSE'
+      ? `<span class="pos">+$${Math.abs(spent).toFixed(4)}</span>`
+      : `<span class="neg">-$${Math.abs(spent).toFixed(4)}</span>`;
+    return `<tr>
+      <td style="color:var(--muted)">${t.trade_id}</td>
+      <td style="color:var(--muted)">${fmtTime(t.timestamp)}</td>
+      <td style="max-width:220px">${t.question}</td>
+      <td>${badge(t.action.replace('BUY_',''))}</td>
+      <td>${fmtNum(t.shares, 1)}</td>
+      <td>${fmtNum(t.price, 4)}</td>
+      <td>${spentFmt}</td>
+      <td style="color:var(--muted)">$${fmtNum(t.fee, 4)}</td>
+      <td style="color:var(--muted);font-size:11px">${t.note || ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function loadStatus() {
+  const r = await fetch('/api/status');
+  const d = await r.json();
+  const el = document.getElementById('last-scan');
+  if (d.last_scan) {
+    const ago = Math.floor((Date.now()/1000) - d.last_scan);
+    el.textContent = `Last scan: ${ago}s ago · ${d.markets_loaded} markets`;
+    document.getElementById('dot').style.background = ago < 120 ? 'var(--green)' : 'var(--yellow)';
+  } else {
+    el.textContent = 'Scanning…';
+  }
+}
+
+async function refresh() {
+  await Promise.all([loadAccount(), loadOpportunities(), loadWatchlist(), loadPositions(), loadTrades(), loadStatus()]);
+  nextRefresh = 30;
+  document.querySelectorAll('tr').forEach(r => { r.classList.remove('flash'); void r.offsetWidth; r.classList.add('flash'); });
+}
+
+function showTab(name, btn) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  // find parent card
+  const card = btn.closest('.card');
+  card.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+  card.querySelector('#tab-' + name).classList.add('active');
+}
+
+function startCountdown() {
+  clearInterval(countdownTimer);
+  nextRefresh = 30;
+  countdownTimer = setInterval(() => {
+    nextRefresh--;
+    document.getElementById('countdown').textContent = `Refresh in ${nextRefresh}s`;
+    if (nextRefresh <= 0) {
+      refresh();
+      nextRefresh = 30;
+    }
+  }, 1000);
+}
+
+// Init
+refresh();
+startCountdown();
+</script>
+</body>
+</html>

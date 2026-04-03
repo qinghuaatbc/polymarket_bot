@@ -1,0 +1,8 @@
+.env
+paper_state.json
+bot.log
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+nohup.out
