@@ -96,7 +96,7 @@ Is this a genuine risk-free arbitrage? Should we execute it?"""
     def _rule_based_fallback(self, opp: ArbOpportunity) -> dict:
         """Simple rule-based scoring when Claude API is not available."""
         confidence = min(0.95, opp.edge * 5)  # scale edge to confidence
-        decision = "EXECUTE" if opp.strategy == "INTRA" else "SKIP"
+        decision = "EXECUTE" if (opp.edge >= 0.01 and opp.strategy == "INTRA") else "SKIP"
 
         flags = []
         if opp.edge < 0.02:

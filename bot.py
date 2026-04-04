@@ -30,7 +30,7 @@ console = Console()
 SCAN_INTERVAL    = 60     # seconds between full market scans
 MARKETS_TO_SCAN  = 80     # how many top markets to fetch each round
 MAX_OPEN_POS     = 5      # don't open more than N simultaneous positions
-MIN_CONFIDENCE   = -1.0   # paper mode: execute all INTRA opportunities
+MIN_CONFIDENCE   = 0.55   # only execute if AI confidence > 55%
 MAX_USDC_PER_ARB = 50.0   # maximum USDC per single arb trade
 
 

@@ -23,7 +23,7 @@ from arbitrage import find_all_opportunities, find_watchlist
 from ai_analyst import AIAnalyst
 
 MAX_OPEN_POS  = 5
-MIN_CONFIDENCE = -1.0   # paper mode: execute all INTRA
+MIN_CONFIDENCE = 0.55   # only execute if AI confidence > 55%
 
 # ── shared state updated by background scanner ──────────────────────────────
 _state = {
