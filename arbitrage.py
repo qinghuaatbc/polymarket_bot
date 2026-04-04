@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from polymarket_client import Market
 
 TAKER_FEE = 0.002
-MIN_ARB_GAP = 0.005       # minimum 0.5% edge after fees to flag as opportunity
-EXECUTE_MIN_GAP = 0.01   # minimum 1% edge after fees to actually execute
+MIN_ARB_GAP = -0.05      # surface any market within 5% of arb threshold
+EXECUTE_MIN_GAP = -0.002 # paper-trade if sum < 1.002 (simulates near-arb fills)
 MIN_LIQUIDITY = 100.0     # ignore markets with < $100 liquidity
 MIN_VOLUME = 500.0        # ignore markets with < $500 volume
 

@@ -30,7 +30,7 @@ console = Console()
 SCAN_INTERVAL    = 60     # seconds between full market scans
 MARKETS_TO_SCAN  = 80     # how many top markets to fetch each round
 MAX_OPEN_POS     = 5      # don't open more than N simultaneous positions
-MIN_CONFIDENCE   = 0.55   # AI must be this confident to execute
+MIN_CONFIDENCE   = -1.0   # paper mode: execute all INTRA opportunities
 MAX_USDC_PER_ARB = 50.0   # maximum USDC per single arb trade
 
 
@@ -184,8 +184,8 @@ async def run_scan(
         if account._get_open_position(opp.market_slug):
             continue
 
-        # Size based on confidence
-        shares = opp.recommended_shares * confidence
+        # Size based on confidence — always positive, minimum 1 share
+        shares = max(1.0, abs(opp.recommended_shares))
 
         if opp.strategy == "INTRA":
             result = account.execute_arb(
