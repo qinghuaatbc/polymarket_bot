@@ -20,6 +20,10 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from polymarket_client import PolymarketClient
 from paper_trading import PaperAccount
 from arbitrage import find_all_opportunities, find_watchlist
+from ai_analyst import AIAnalyst
+
+MAX_OPEN_POS  = 5
+MIN_CONFIDENCE = -1.0   # paper mode: execute all INTRA
 
 # ── shared state updated by background scanner ──────────────────────────────
 _state = {
@@ -27,11 +31,14 @@ _state = {
     "markets": [],
     "opportunities": [],
     "watchlist": [],
+    "last_trades": [],
 }
-_client = PolymarketClient()
+_client  = PolymarketClient()
+_analyst = AIAnalyst()
 
 
 async def scan_loop():
+    account = PaperAccount(initial_balance=1000.0)
     while True:
         try:
             markets = await _client.fetch_top_markets(80)
@@ -41,6 +48,38 @@ async def scan_loop():
             _state["opportunities"] = opps
             _state["watchlist"]     = watch
             _state["last_scan"]     = time.time()
+
+            # ── Execute paper trades ──────────────────────────────────────
+            n_open = len(account.open_positions())
+            for opp in opps[:10]:
+                if n_open >= MAX_OPEN_POS:
+                    break
+                if opp.strategy != "INTRA":
+                    continue
+                if account._get_open_position(opp.market_slug):
+                    continue
+
+                score = _analyst.analyse(opp, account.summary())
+                if score.get("confidence", 0) < MIN_CONFIDENCE:
+                    continue
+                if score.get("decision") != "EXECUTE":
+                    continue
+
+                shares = max(1.0, abs(opp.recommended_shares))
+                result = account.execute_arb(
+                    market_slug=opp.market_slug,
+                    question=opp.question,
+                    yes_ask=opp.yes_ask,
+                    no_ask=opp.no_ask,
+                    shares=shares,
+                    note=f"server edge={opp.edge*100:.2f}%",
+                )
+                if result:
+                    n_open += 1
+                    print(f"PAPER TRADE: {opp.market_slug} {shares} shares edge={opp.edge*100:.2f}%")
+
+            _state["last_trades"] = [asdict(t) for t in list(reversed(account.trades))[:10]]
+
         except Exception as e:
             print(f"Scan error: {e}")
         await asyncio.sleep(60)
@@ -114,7 +153,7 @@ def api_opportunities():
         }
         for o in _state["opportunities"][:20]
     ]
-    return {"opportunities": opps, "last_scan": _state["last_scan"]}
+    return {"opportunities": opps, "last_scan": _state["last_scan"], "last_trades": _state["last_trades"]}
 
 
 @app.get("/api/watchlist")
