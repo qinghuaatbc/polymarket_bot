@@ -41,7 +41,7 @@ async def scan_loop():
     account = PaperAccount(initial_balance=1000.0)
     while True:
         try:
-            markets = await _client.fetch_top_markets(80)
+            markets = await _client.fetch_top_markets(200)
             opps    = find_all_opportunities(markets)
             watch   = find_watchlist(markets, top_n=15)
             _state["markets"]       = markets
@@ -82,7 +82,7 @@ async def scan_loop():
 
         except Exception as e:
             print(f"Scan error: {e}")
-        await asyncio.sleep(60)
+        await asyncio.sleep(15)
 
 
 @asynccontextmanager
