@@ -54,7 +54,7 @@ async def scan_loop():
             for opp in opps[:10]:
                 if n_open >= MAX_OPEN_POS:
                     break
-                if opp.strategy != "INTRA":
+                if opp.strategy not in ("INTRA", "STALE"):
                     continue
                 if account._get_open_position(opp.market_slug):
                     continue
@@ -62,21 +62,36 @@ async def scan_loop():
                 score = _analyst.analyse(opp, account.summary())
                 if score.get("confidence", 0) < MIN_CONFIDENCE:
                     continue
-                if score.get("decision") != "EXECUTE":
-                    continue
 
                 shares = max(1.0, abs(opp.recommended_shares))
-                result = account.execute_arb(
-                    market_slug=opp.market_slug,
-                    question=opp.question,
-                    yes_ask=opp.yes_ask,
-                    no_ask=opp.no_ask,
-                    shares=shares,
-                    note=f"server edge={opp.edge*100:.2f}%",
-                )
+
+                if opp.strategy == "INTRA":
+                    # Risk-free: buy both YES and NO
+                    result = account.execute_arb(
+                        market_slug=opp.market_slug,
+                        question=opp.question,
+                        yes_ask=opp.yes_ask,
+                        no_ask=opp.no_ask,
+                        shares=shares,
+                        note=f"INTRA edge={opp.edge*100:.2f}%",
+                    )
+                elif opp.strategy == "STALE":
+                    # Directional: buy the cheaper side (fade the wide spread)
+                    # Buy YES if YES is underpriced (ask < 0.5), else buy NO
+                    side  = "YES" if opp.yes_ask < opp.no_ask else "NO"
+                    price = opp.yes_ask if side == "YES" else opp.no_ask
+                    result = account.buy_shares(
+                        market_slug=opp.market_slug,
+                        question=opp.question,
+                        side=side,
+                        shares=shares,
+                        price=price,
+                        note=f"STALE edge={opp.edge*100:.2f}%",
+                    )
+
                 if result:
                     n_open += 1
-                    print(f"PAPER TRADE: {opp.market_slug} {shares} shares edge={opp.edge*100:.2f}%")
+                    print(f"PAPER TRADE [{opp.strategy}]: {opp.market_slug} {shares}sh edge={opp.edge*100:.2f}%")
 
             _state["last_trades"] = [asdict(t) for t in list(reversed(account.trades))[:10]]
 
