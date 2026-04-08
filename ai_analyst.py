@@ -6,7 +6,7 @@ import os
 import json
 from typing import Optional
 import anthropic
-from arbitrage import ArbOpportunity
+from arbitrage import ArbOpportunity, MIN_ARB_GAP
 
 MODEL = "claude-sonnet-4-6"
 
@@ -108,6 +108,16 @@ Is this a genuine risk-free arbitrage? Should we execute it?"""
             confidence = min(0.95, opp.edge * 10)
             decision   = "EXECUTE" if opp.edge >= 0.01 else "SKIP"
             reasoning  = f"Rule-based INTRA: edge={opp.edge*100:.2f}%. Risk-free arb."
+
+        elif opp.strategy == "COMPLEMENTARY":
+            # Real arb — group of mutually exclusive markets overpriced in aggregate
+            confidence = min(0.90, 0.65 + opp.edge * 10)
+            decision   = "EXECUTE" if opp.edge >= MIN_ARB_GAP else "SKIP"
+            reasoning  = (
+                f"Rule-based COMPLEMENTARY: group sum_YES edge={opp.edge*100:.2f}%. "
+                "Buy NO on overpriced market — genuine arb if outcomes are mutually exclusive."
+            )
+            flags.append("verify_mutual_exclusivity")
 
         elif opp.strategy == "STALE":
             # Edge here = half-spread; base confidence 0.55 + bonus for larger spread

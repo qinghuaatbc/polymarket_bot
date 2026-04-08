@@ -28,7 +28,7 @@ from ai_analyst import AIAnalyst
 console = Console()
 
 SCAN_INTERVAL    = 60     # seconds between full market scans
-MARKETS_TO_SCAN  = 80     # how many top markets to fetch each round
+MARKETS_TO_SCAN  = 200    # how many top markets to fetch each round
 MAX_OPEN_POS     = 5      # don't open more than N simultaneous positions
 MIN_CONFIDENCE   = 0.50   # only execute if AI confidence > 50%
 MAX_USDC_PER_ARB = 50.0   # maximum USDC per single arb trade
@@ -203,6 +203,28 @@ async def run_scan(
                     f"{shares:.1f} shares @ edge {opp.edge*100:.2f}%"
                 )
                 console.print(f"  AI: {score.get('reasoning', '')}")
+                n_open += 1
+            else:
+                console.print(f"[red]Order failed[/red] (insufficient balance?)")
+
+        elif opp.strategy == "COMPLEMENTARY":
+            # Buy NO on the overpriced market — real arbitrage
+            result = account.buy_shares(
+                market_slug=opp.market_slug,
+                question=opp.question,
+                side="NO",
+                shares=shares,
+                price=opp.no_ask,
+                note=f"COMP AI conf={confidence:.2f} edge={opp.edge*100:.2f}%",
+            )
+            if result:
+                console.print(
+                    f"[bold green]EXECUTED[/bold green] COMPLEMENTARY arb on "
+                    f"[cyan]{opp.market_slug}[/cyan] — "
+                    f"buy NO {shares:.1f}sh @ {opp.no_ask:.3f} edge {opp.edge*100:.2f}%"
+                )
+                console.print(f"  AI: {score.get('reasoning', '')}")
+                console.print(f"  Group: {opp.notes}")
                 n_open += 1
             else:
                 console.print(f"[red]Order failed[/red] (insufficient balance?)")

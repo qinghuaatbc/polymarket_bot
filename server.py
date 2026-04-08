@@ -54,7 +54,7 @@ async def scan_loop():
             for opp in opps[:10]:
                 if n_open >= MAX_OPEN_POS:
                     break
-                if opp.strategy not in ("INTRA", "STALE"):
+                if opp.strategy not in ("INTRA", "COMPLEMENTARY", "STALE"):
                     continue
                 if account._get_open_position(opp.market_slug):
                     continue
@@ -66,7 +66,6 @@ async def scan_loop():
                 shares = max(1.0, abs(opp.recommended_shares))
 
                 if opp.strategy == "INTRA":
-                    # Risk-free: buy both YES and NO
                     result = account.execute_arb(
                         market_slug=opp.market_slug,
                         question=opp.question,
@@ -75,9 +74,16 @@ async def scan_loop():
                         shares=shares,
                         note=f"INTRA edge={opp.edge*100:.2f}%",
                     )
+                elif opp.strategy == "COMPLEMENTARY":
+                    result = account.buy_shares(
+                        market_slug=opp.market_slug,
+                        question=opp.question,
+                        side="NO",
+                        shares=shares,
+                        price=opp.no_ask,
+                        note=f"COMP edge={opp.edge*100:.2f}%",
+                    )
                 elif opp.strategy == "STALE":
-                    # Directional: buy the cheaper side (fade the wide spread)
-                    # Buy YES if YES is underpriced (ask < 0.5), else buy NO
                     side  = "YES" if opp.yes_ask < opp.no_ask else "NO"
                     price = opp.yes_ask if side == "YES" else opp.no_ask
                     result = account.buy_shares(
