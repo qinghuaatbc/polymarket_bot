@@ -160,35 +160,65 @@ def _is_yes_no_pair(q1: str, q2: str) -> bool:
     return False
 
 
-def detect_stale_price(markets: list[Market], threshold: float = 0.05) -> list[ArbOpportunity]:
+def detect_stale_price(markets: list[Market]) -> list[ArbOpportunity]:
     """
-    Flag markets where YES_mid is very far from 0.5 but the market has
-    low activity — could indicate a stale quote that hasn't tracked news.
-    These are more speculative (not risk-free), so confidence is lower.
+    Detects markets with abnormally wide spreads relative to their price level.
+
+    Instead of an absolute threshold, uses two signals:
+    1. Relative spread = (ask_yes - bid_yes) / yes_mid
+       A 3¢ spread on a 5¢ market = 60% relative → very stale.
+       A 3¢ spread on a 50¢ market = 6% relative → somewhat stale.
+    2. Total book width = (ask_yes + ask_no) - (bid_yes + bid_no)
+       Measures combined slippage across both sides.
+
+    Directional trade: fade the spread by buying the cheaper side
+    (YES if yes_mid < 0.5, NO otherwise). Not risk-free.
     """
+    STALE_MIN_VOLUME  = 100.0   # lower than global MIN_VOLUME — stale = less active
+    REL_SPREAD_MIN    = 0.20    # relative spread > 20% of mid price
+    TOTAL_GAP_MIN     = 0.04    # or total book width > 4¢
+
     opps = []
     for m in markets:
         if m.closed or not m.active:
             continue
-        if m.volume < MIN_VOLUME:
+        if m.volume < STALE_MIN_VOLUME:
+            continue
+        if not m.best_ask_yes or not m.best_bid_yes:
+            continue
+        if m.yes_mid < 0.02 or m.yes_mid > 0.98:
+            continue  # near-resolved — no meaningful spread opportunity
+
+        yes_spread = m.best_ask_yes - m.best_bid_yes
+        rel_spread = yes_spread / m.yes_mid
+        total_gap  = (m.best_ask_yes + m.best_ask_no) - (m.best_bid_yes + m.best_bid_no)
+
+        if rel_spread < REL_SPREAD_MIN and total_gap < TOTAL_GAP_MIN:
             continue
 
-        spread = abs(m.best_ask_yes - m.best_bid_yes) if m.best_bid_yes else 0
-        if spread > threshold:
-            edge = spread / 2  # half-spread as rough edge estimate
-            opps.append(ArbOpportunity(
-                strategy="STALE",
-                market_slug=m.slug,
-                question=m.question,
-                yes_ask=m.best_ask_yes,
-                no_ask=m.best_ask_no,
-                edge=round(edge, 6),
-                confidence=0.0,
-                recommended_shares=5.0,
-                notes=f"spread={spread:.3f} yes_mid={m.yes_mid:.3f}",
-            ))
+        # Edge = half the YES spread (buy at ask, expect to close near mid)
+        edge = yes_spread / 2
+        # Size: $20 budget, buy the cheaper side
+        budget = 20.0
+        price  = min(m.best_ask_yes, m.best_ask_no)
+        shares = round(budget / max(price, 0.01), 1)
 
-    return sorted(opps, key=lambda o: o.edge, reverse=True)[:5]
+        opps.append(ArbOpportunity(
+            strategy="STALE",
+            market_slug=m.slug,
+            question=m.question,
+            yes_ask=m.best_ask_yes,
+            no_ask=m.best_ask_no,
+            edge=round(edge, 6),
+            confidence=0.0,
+            recommended_shares=shares,
+            notes=(
+                f"yes_mid={m.yes_mid:.3f} spread={yes_spread:.3f} "
+                f"rel={rel_spread*100:.0f}% total_gap={total_gap:.3f}"
+            ),
+        ))
+
+    return sorted(opps, key=lambda o: o.edge, reverse=True)[:10]
 
 
 def find_watchlist(markets: list[Market], top_n: int = 10) -> list[Market]:

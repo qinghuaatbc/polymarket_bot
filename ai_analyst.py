@@ -10,23 +10,30 @@ from arbitrage import ArbOpportunity
 
 MODEL = "claude-sonnet-4-6"
 
-SYSTEM_PROMPT = """You are an expert quantitative analyst specialising in prediction market arbitrage.
-You review arbitrage opportunities on Polymarket (a binary prediction market).
+SYSTEM_PROMPT = """You are an expert quantitative analyst specialising in prediction market trading.
+You review trading opportunities on Polymarket (a binary prediction market).
+
+Two strategy types you will evaluate:
+
+INTRA — Risk-free arbitrage: YES_ask + NO_ask < $1. Buying both sides locks in guaranteed profit.
+  Confidence should be HIGH (0.80+) if edge > 1% after fees. Main risks: fill risk, phantom liquidity.
+
+STALE — Directional spread-fade: the bid-ask spread is abnormally wide relative to the mid price,
+  suggesting the quote hasn't tracked recent information. We buy the cheaper side and expect
+  mean reversion. This is NOT risk-free — it is a speculative directional bet.
+  Confidence 0.55–0.75 is appropriate when the relative spread is clearly large (>20%).
+  Be willing to EXECUTE if the spread is genuine and the market is liquid enough.
 
 Your job:
-1. Assess whether the opportunity is genuinely risk-free or carries hidden risks.
-2. Assign a confidence score (0.0 to 1.0) — how confident are you this is real edge?
-3. Decide whether to EXECUTE or SKIP the trade.
+1. Assess the opportunity type and its real edge.
+2. Assign a confidence score (0.0 to 1.0).
+3. Decide EXECUTE or SKIP.
 4. Briefly explain your reasoning.
 
-Key risks to check:
-- Market resolution risk: could the market resolve in an unexpected / controversial way?
-- Liquidity risk: can we actually fill both legs at quoted prices?
-- Stale quote risk: are the prices real or just phantom liquidity?
-- Correlated resolution: for complementary pairs, could both resolve YES/NO unexpectedly?
-- Fee miscalculation: account for 0.2% taker fee per leg.
+For STALE specifically — do NOT penalise for "not being risk-free". It is expected to be directional.
+Focus on: is the spread real? Is there enough volume to close the position?
 
-Output ONLY valid JSON with this schema:
+Output ONLY valid JSON:
 {
   "confidence": <float 0.0-1.0>,
   "decision": "EXECUTE" | "SKIP",
@@ -95,25 +102,36 @@ Is this a genuine risk-free arbitrage? Should we execute it?"""
 
     def _rule_based_fallback(self, opp: ArbOpportunity) -> dict:
         """Simple rule-based scoring when Claude API is not available."""
-        confidence = min(0.95, opp.edge * 5)  # scale edge to confidence
-        decision = "EXECUTE" if (
-            (opp.edge >= 0.01 and opp.strategy == "INTRA") or
-            (opp.edge >= 0.02 and opp.strategy == "STALE")
-        ) else "SKIP"
-
         flags = []
-        if opp.edge < 0.02:
-            flags.append("thin_edge")
-        if opp.strategy != "INTRA":
+
+        if opp.strategy == "INTRA":
+            confidence = min(0.95, opp.edge * 10)
+            decision   = "EXECUTE" if opp.edge >= 0.01 else "SKIP"
+            reasoning  = f"Rule-based INTRA: edge={opp.edge*100:.2f}%. Risk-free arb."
+
+        elif opp.strategy == "STALE":
+            # Edge here = half-spread; base confidence 0.55 + bonus for larger spread
+            confidence = min(0.85, 0.55 + opp.edge * 10)
+            decision   = "EXECUTE" if opp.edge >= 0.005 else "SKIP"
+            reasoning  = (
+                f"Rule-based STALE: half-spread={opp.edge*100:.2f}%. "
+                "Directional spread-fade — buy cheaper side."
+            )
             flags.append("not_risk_free")
+
+        else:
+            confidence = min(0.95, opp.edge * 5)
+            decision   = "SKIP"
+            reasoning  = f"Rule-based {opp.strategy}: edge={opp.edge*100:.2f}%."
+            flags.append("not_risk_free")
+
+        if opp.edge < 0.01:
+            flags.append("thin_edge")
 
         return {
             "confidence": round(confidence, 3),
             "decision": decision,
-            "reasoning": (
-                f"Rule-based: {opp.strategy} edge={opp.edge*100:.2f}%. "
-                f"{'Safe intra-market arb.' if opp.strategy == 'INTRA' else 'Needs manual review.'}"
-            ),
+            "reasoning": reasoning,
             "risk_flags": flags,
         }
 
