@@ -32,6 +32,9 @@ MARKETS_TO_SCAN  = 200    # how many top markets to fetch each round
 MAX_OPEN_POS     = 5      # don't open more than N simultaneous positions
 MIN_CONFIDENCE   = 0.50   # only execute if AI confidence > 50%
 MAX_USDC_PER_ARB = 50.0   # maximum USDC per single arb trade
+MAX_HOLD_DAYS    = 7      # auto-close positions older than this
+STOP_LOSS_PCT    = 0.50   # auto-close if position value < 50% of cost
+RESOLVED_BID     = 0.02   # bid below this = market has resolved against that side
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -125,6 +128,56 @@ def _pnl_fmt(v: float) -> str:
 #  Core bot logic
 # ─────────────────────────────────────────────────────────────────────────────
 
+def auto_close_positions(account: PaperAccount, markets: list[Market]):
+    """
+    Close positions automatically when any of these conditions are met:
+    1. Market resolved: one side's bid drops below RESOLVED_BID (≈ worthless)
+    2. Stop loss: current value < STOP_LOSS_PCT of cost basis
+    3. Timeout: position held longer than MAX_HOLD_DAYS
+    """
+    prices = {m.slug: (m.best_bid_yes, m.best_bid_no) for m in markets}
+    now    = time.time()
+
+    for pos in account.open_positions():
+        pair = prices.get(pos.market_slug)
+        if pair is None:
+            continue
+        yes_bid, no_bid = pair
+
+        reason = None
+
+        # 1. Resolution detection
+        if pos.yes_shares > 0 and yes_bid < RESOLVED_BID:
+            reason = f"YES resolved to ~0 (bid={yes_bid:.3f})"
+        elif pos.no_shares > 0 and no_bid < RESOLVED_BID:
+            reason = f"NO resolved to ~0 (bid={no_bid:.3f})"
+        # Also catch BOTH-side positions where YES won (no_bid→0) or NO won (yes_bid→0)
+        elif pos.side == "BOTH":
+            if yes_bid < RESOLVED_BID or no_bid < RESOLVED_BID:
+                reason = f"INTRA resolved (yes_bid={yes_bid:.3f} no_bid={no_bid:.3f})"
+
+        # 2. Stop loss
+        if reason is None:
+            value = pos.yes_shares * yes_bid + pos.no_shares * no_bid
+            if pos.cost_basis > 0 and value < pos.cost_basis * STOP_LOSS_PCT:
+                reason = f"stop-loss value={value:.2f} cost={pos.cost_basis:.2f}"
+
+        # 3. Timeout
+        if reason is None:
+            age_days = (now - pos.opened_at) / 86400
+            if age_days > MAX_HOLD_DAYS:
+                reason = f"timeout {age_days:.1f}d > {MAX_HOLD_DAYS}d"
+
+        if reason:
+            pnl = account.close_position(pos.market_slug, yes_bid, no_bid)
+            pnl_fmt = f"{pnl:+.4f}" if pnl is not None else "?"
+            color = "green" if (pnl or 0) >= 0 else "red"
+            console.print(
+                f"[{color}]AUTO-CLOSE[/{color}] {pos.market_slug[:40]} "
+                f"PnL={pnl_fmt} — {reason}"
+            )
+
+
 async def run_scan(
     client: PolymarketClient,
     account: PaperAccount,
@@ -163,6 +216,9 @@ async def run_scan(
                 wt.add_row(m.question[:50], f"{m.best_ask_yes:.4f}", f"{m.best_ask_no:.4f}",
                            f"{m.implied_sum:.4f}", gap_fmt)
             console.print(wt)
+
+    # Auto-close resolved / stopped-out / timed-out positions
+    auto_close_positions(account, markets)
 
     print_account(account, markets)
     print_positions(account)
